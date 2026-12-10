@@ -4,6 +4,7 @@ import type { QuizContext } from "@/lib/supabase";
 
 export const CONTEXT_STEPS = 3;
 
+export const TARGETS = ["ChatGPT", "Claude", "Claude Code / CLAUDE.md", "Cursor", "Copilot", "Not sure"];
 const USES = ["Coding", "Writing", "Studying", "Work/Business", "Research", "Everyday life"];
 const LEVELS = ["Beginner", "Intermediate", "Expert in my field"];
 const ROLES = ["Developer", "Designer", "Student", "Founder", "Marketer", "Other"];
@@ -65,6 +66,14 @@ export function ContextStep({ step, ctx, setCtx, onNext }: Props) {
       setCtx({ ...ctx, uses: ctx.uses.includes(u) ? ctx.uses.filter((x) => x !== u) : [...ctx.uses, u] });
     return (
       <div key="ctx0" className="fade-up mt-8">
+        <Label hint="We'll format it for that app.">Where will you paste this?</Label>
+        <div className="mt-4 flex flex-wrap gap-2.5">
+          {TARGETS.map((t) => (
+            <Chip key={t} on={ctx.target === t} onClick={() => setCtx({ ...ctx, target: t })}>
+              {t}
+            </Chip>
+          ))}
+        </div>
         <Label hint="Pick one or more.">What do you mostly use AI for?</Label>
         <div className="mt-4 flex flex-wrap gap-2.5">
           {USES.map((u) => (
@@ -73,6 +82,14 @@ export function ContextStep({ step, ctx, setCtx, onNext }: Props) {
             </Chip>
           ))}
         </div>
+        <NextButton disabled={!ctx.target || !ctx.uses.length} onClick={() => onNext()} />
+      </div>
+    );
+  }
+
+  if (step === 1) {
+    return (
+      <div key="ctx1" className="fade-up mt-8">
         <Label>How would you describe yourself?</Label>
         <div className="mt-4 flex flex-wrap gap-2.5">
           {LEVELS.map((l) => (
@@ -81,22 +98,6 @@ export function ContextStep({ step, ctx, setCtx, onNext }: Props) {
             </Chip>
           ))}
         </div>
-        <NextButton disabled={!ctx.uses.length || !ctx.level} onClick={() => onNext()} />
-      </div>
-    );
-  }
-
-  if (step === 1) {
-    return (
-      <div key="ctx1" className="fade-up mt-8">
-        <Label hint="Optional — helps your AI get specific.">What are you working on right now?</Label>
-        <input
-          value={ctx.project ?? ""}
-          onChange={(e) => setCtx({ ...ctx, project: e.target.value.slice(0, 200) })}
-          maxLength={200}
-          placeholder="a Supabase app for my café"
-          className="mt-4 w-full rounded-xl border border-white/15 bg-white/[0.04] px-4 py-3.5 text-base outline-none placeholder:text-white/30 focus:border-accent"
-        />
         <Label hint="Optional.">Your role?</Label>
         <div className="mt-4 flex flex-wrap gap-2.5">
           {ROLES.map((r) => (
@@ -105,27 +106,42 @@ export function ContextStep({ step, ctx, setCtx, onNext }: Props) {
             </Chip>
           ))}
         </div>
-        <div className="flex flex-col items-stretch gap-1 sm:flex-row sm:items-center sm:gap-4">
-          <NextButton onClick={() => onNext()} />
-          <button
-            type="button"
-            onClick={() => {
-              const skipped = { ...ctx, project: undefined, role: undefined };
-              setCtx(skipped);
-              onNext(skipped);
-            }}
-            className="mt-3 py-2 text-sm text-white/50 hover:text-white sm:mt-10"
-          >
-            Skip
-          </button>
-        </div>
+        <Label hint="Optional — helps your AI get specific.">What are you working on right now?</Label>
+        <input
+          value={ctx.project ?? ""}
+          onChange={(e) => setCtx({ ...ctx, project: e.target.value.slice(0, 200) })}
+          maxLength={200}
+          placeholder="a Supabase app for my café"
+          className="mt-4 w-full rounded-xl border border-white/15 bg-white/[0.04] px-4 py-3.5 text-base outline-none placeholder:text-white/30 focus:border-accent"
+        />
+        {ctx.uses.includes("Coding") && (
+          <>
+            <Label hint="Optional.">Stack or tools?</Label>
+            <input
+              value={ctx.stack ?? ""}
+              onChange={(e) => setCtx({ ...ctx, stack: e.target.value.slice(0, 150) })}
+              maxLength={150}
+              placeholder="Next.js, Supabase, pnpm"
+              className="mt-4 w-full rounded-xl border border-white/15 bg-white/[0.04] px-4 py-3.5 text-base outline-none placeholder:text-white/30 focus:border-accent"
+            />
+          </>
+        )}
+        <NextButton disabled={!ctx.level} onClick={() => onNext()} />
       </div>
     );
   }
 
   return (
     <div key="ctx2" className="fade-up mt-8">
-      <Label hint="Which language should your AI answer in?">Answer language?</Label>
+      <Label hint="Optional — copied word for word.">Any always/never rule?</Label>
+      <input
+        value={ctx.rules ?? ""}
+        onChange={(e) => setCtx({ ...ctx, rules: e.target.value.slice(0, 150) })}
+        maxLength={150}
+        placeholder="Never use semicolons in my code"
+        className="mt-4 w-full rounded-xl border border-white/15 bg-white/[0.04] px-4 py-3.5 text-base outline-none placeholder:text-white/30 focus:border-accent"
+      />
+      <Label hint="Tap to continue.">Answer language?</Label>
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         {LANGUAGES.map((l) => (
           <button

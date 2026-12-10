@@ -8,20 +8,27 @@ import { supabase, invoke, clean, type Profile, type Question } from "@/lib/supa
 const DEFAULT_Q = "How do I get better at cooking?";
 
 const PASTE_HINTS = [
-  { app: "Claude", where: "Settings → Profile → personal preferences" },
   { app: "ChatGPT", where: "Settings → Personalization → Custom instructions" },
-  { app: "Cursor / Claude Code", where: "save as CLAUDE.md or a rule in .cursor/rules" },
+  { app: "Claude", where: "Settings → Profile → personal preferences" },
+  { app: "Claude Code / CLAUDE.md", where: "save as CLAUDE.md (or AGENTS.md) in your project root" },
+  { app: "Cursor", where: "save as a rule in .cursor/rules" },
+  { app: "Copilot", where: "save as .github/copilot-instructions.md" },
 ];
 
-/** Short trait chips from stored choices, e.g. ["Short & to the point", "Casual & friendly"]. */
-function traitChips(choices: unknown, questions: Pick<Question, "id" | "trait_a" | "trait_b" | "sort">[]): string[] {
+/** Hints with the user's chosen target first. */
+const orderedHints = (target?: string) =>
+  [...PASTE_HINTS].sort((a, b) => Number(b.app === target) - Number(a.app === target));
+
+/** Short chips from stored choices, e.g. ["Short", "Bullets"]. Skips questions that no longer exist. */
+function traitChips(choices: unknown, questions: Pick<Question, "id" | "chip_a" | "chip_b" | "sort">[]): string[] {
   if (!Array.isArray(choices)) return [];
   const byId = new Map(questions.map((q) => [q.id, q]));
   return choices
     .map((c: { question_id?: number; pick?: string }) => {
       const q = byId.get(c?.question_id ?? -1);
       if (!q) return null;
-      return { label: c.pick === "a" ? q.trait_a : q.trait_b, sort: q.sort };
+      const label = c.pick === "a" ? q.chip_a : q.chip_b;
+      return label ? { label, sort: q.sort } : null;
     })
     .filter((x): x is { label: string; sort: number } => !!x)
     .sort((a, b) => a.sort - b.sort)
@@ -77,7 +84,7 @@ export function ProfileView() {
       if (!data) return setStatus("missing");
       setProfile(data as Profile);
       setStatus("ok");
-      const { data: qs } = await supabase.from("questions").select("id, trait_a, trait_b, sort");
+      const { data: qs } = await supabase.from("questions").select("id, chip_a, chip_b, sort");
       if (qs) setChips(traitChips((data as Profile).choices, qs));
     })();
   }, [slug]);
@@ -140,7 +147,7 @@ export function ProfileView() {
 
         <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6">
           <p className="text-[15px] text-white/70">
-            Your custom instructions are ready — {text.split(/\s+/).length} words tuned to how you like answers.
+            Your custom instructions are ready — {text.split(/\s+/).length} words, {text.length} characters, tuned to how you like answers.
           </p>
           <div className="mt-5 flex flex-col gap-3 sm:flex-row">
             <button
@@ -157,8 +164,8 @@ export function ProfileView() {
             </button>
           </div>
           <ul className="mt-5 space-y-1.5 text-xs text-white/45">
-            {PASTE_HINTS.map((h) => (
-              <li key={h.app}>
+            {orderedHints(profile.context?.target).map((h, i) => (
+              <li key={h.app} className={i === 0 && h.app === profile.context?.target ? "text-white/70" : undefined}>
                 <span className="font-semibold text-white/65">{h.app}:</span> {h.where}
               </li>
             ))}

@@ -14,6 +14,11 @@ export type Question = {
   trait_a: string;
   trait_b: string;
   sort: number;
+  persona_a: string | null;
+  persona_b: string | null;
+  chip_a: string | null;
+  chip_b: string | null;
+  section: string | null;
 };
 
 export type Profile = {
@@ -32,6 +37,9 @@ export type QuizContext = {
   project?: string;
   role?: string;
   language?: string;
+  target?: string;
+  stack?: string;
+  rules?: string;
 };
 
 export const clean = (s: string | null | undefined) => (s ?? "").replace(/\*\*/g, "");

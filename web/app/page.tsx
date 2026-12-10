@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase, invoke, clean, type Question, type QuizContext } from "@/lib/supabase";
 import { ContextStep, CONTEXT_STEPS, emptyContext } from "./context-steps";
+import { Markdown } from "./markdown";
+
+const FLASH_MS = 700;
 
 type Pick = "a" | "b";
 type Stage = "hero" | "context" | "quiz" | "tuning";
@@ -82,7 +85,7 @@ export default function Home() {
       setFlash(null);
       if (idx + 1 >= questions.length) generate(next, questions, ctx);
       else setIdx(idx + 1);
-    }, 260);
+    }, FLASH_MS);
   };
 
   const back = () => {
@@ -197,6 +200,7 @@ export default function Home() {
     { key: "a", text: q.option_a },
     { key: "b", text: q.option_b },
   ];
+  const persona = flash ? (flash === "a" ? q.persona_a : q.persona_b) : null;
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-10 pt-6 sm:px-6">
@@ -227,11 +231,21 @@ export default function Home() {
                 >
                   {c.key.toUpperCase()}
                 </span>
-                <p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed text-white/85">{clean(c.text)}</p>
+                <div className="mt-3 text-[15px] leading-relaxed text-white/85">
+                  <Markdown text={c.text} />
+                </div>
               </button>
             );
           })}
         </div>
+        <p
+          aria-live="polite"
+          className={`mt-5 h-8 text-center text-lg font-semibold text-accent transition-opacity duration-200 ${
+            persona ? "opacity-100" : "opacity-0"
+          }`}
+        >
+          {persona ? `You picked: ${persona}` : ""}
+        </p>
       </div>
     </main>
   );
