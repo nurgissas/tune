@@ -22,7 +22,16 @@ export type Profile = {
   title: string;
   profile: string;
   choices: unknown;
+  context?: QuizContext | null;
   created_at: string;
+};
+
+export type QuizContext = {
+  uses: string[];
+  level: string;
+  project?: string;
+  role?: string;
+  language?: string;
 };
 
 export const clean = (s: string | null | undefined) => (s ?? "").replace(/\*\*/g, "");

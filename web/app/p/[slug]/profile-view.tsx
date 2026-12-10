@@ -3,9 +3,30 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { supabase, invoke, clean, type Profile } from "@/lib/supabase";
+import { supabase, invoke, clean, type Profile, type Question } from "@/lib/supabase";
 
 const DEFAULT_Q = "How do I get better at cooking?";
+
+const PASTE_HINTS = [
+  { app: "Claude", where: "Settings → Profile → personal preferences" },
+  { app: "ChatGPT", where: "Settings → Personalization → Custom instructions" },
+  { app: "Cursor / Claude Code", where: "save as CLAUDE.md or a rule in .cursor/rules" },
+];
+
+/** Short trait chips from stored choices, e.g. ["Short & to the point", "Casual & friendly"]. */
+function traitChips(choices: unknown, questions: Pick<Question, "id" | "trait_a" | "trait_b" | "sort">[]): string[] {
+  if (!Array.isArray(choices)) return [];
+  const byId = new Map(questions.map((q) => [q.id, q]));
+  return choices
+    .map((c: { question_id?: number; pick?: string }) => {
+      const q = byId.get(c?.question_id ?? -1);
+      if (!q) return null;
+      return { label: c.pick === "a" ? q.trait_a : q.trait_b, sort: q.sort };
+    })
+    .filter((x): x is { label: string; sort: number } => !!x)
+    .sort((a, b) => a.sort - b.sort)
+    .map((x) => x.label);
+}
 
 function useCopy() {
   const [copied, setCopied] = useState<string | null>(null);
@@ -39,6 +60,7 @@ function Skeleton() {
 export function ProfileView() {
   const { slug } = useParams<{ slug: string }>();
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [chips, setChips] = useState<string[]>([]);
   const [status, setStatus] = useState<"loading" | "ok" | "missing" | "error">("loading");
   const { copied, copy } = useCopy();
 
@@ -55,6 +77,8 @@ export function ProfileView() {
       if (!data) return setStatus("missing");
       setProfile(data as Profile);
       setStatus("ok");
+      const { data: qs } = await supabase.from("questions").select("id, trait_a, trait_b, sort");
+      if (qs) setChips(traitChips((data as Profile).choices, qs));
     })();
   }, [slug]);
 
@@ -93,7 +117,7 @@ export function ProfileView() {
     );
   }
 
-  const text = clean(profile.profile);
+  const text = profile.profile.trim();
 
   return (
     <main className="mx-auto w-full max-w-4xl flex-1 px-4 pb-16 pt-8 sm:px-6">
@@ -101,28 +125,44 @@ export function ProfileView() {
         <Link href="/" className="text-sm font-semibold tracking-tight text-white/60 hover:text-white">
           Tune<span className="text-accent">.</span>
         </Link>
-        <p className="mt-8 text-xs uppercase tracking-widest text-accent">Your AI profile</p>
-        <h1 className="mt-2 text-4xl font-semibold leading-tight tracking-tight sm:text-6xl">{clean(profile.title)}</h1>
+        <p className="mt-10 text-xs uppercase tracking-widest text-accent">Your AI archetype</p>
+        <h1 className="mt-2 text-5xl font-semibold leading-[1.05] tracking-tight sm:text-7xl">{clean(profile.title)}</h1>
+
+        {chips.length > 0 && (
+          <div className="mt-6 flex flex-wrap gap-2">
+            {chips.map((c) => (
+              <span key={c} className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-sm text-white/75">
+                {c}
+              </span>
+            ))}
+          </div>
+        )}
 
         <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6">
-          <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-white/85">{text}</p>
-          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+          <p className="text-[15px] text-white/70">
+            Your custom instructions are ready — {text.split(/\s+/).length} words tuned to how you like answers.
+          </p>
+          <div className="mt-5 flex flex-col gap-3 sm:flex-row">
             <button
               onClick={() => copy("profile", text)}
-              className="rounded-xl bg-accent px-5 py-3 font-semibold text-black transition active:scale-[0.98]"
+              className="rounded-2xl bg-accent px-8 py-4 text-lg font-semibold text-black transition hover:brightness-110 active:scale-[0.98] sm:flex-1"
             >
-              {copied === "profile" ? "Copied!" : "Copy instructions"}
+              {copied === "profile" ? "Copied!" : "Copy my instructions"}
             </button>
             <button
               onClick={() => copy("share", window.location.href)}
-              className="rounded-xl border border-white/15 px-5 py-3 font-semibold transition hover:bg-white/5 active:scale-[0.98]"
+              className="rounded-2xl border border-white/15 px-6 py-4 font-semibold transition hover:bg-white/5 active:scale-[0.98]"
             >
               {copied === "share" ? "Link copied!" : "Share"}
             </button>
           </div>
-          <p className="mt-4 text-xs text-white/45">
-            Paste into Claude → Settings → Profile, or ChatGPT → Custom instructions.
-          </p>
+          <ul className="mt-5 space-y-1.5 text-xs text-white/45">
+            {PASTE_HINTS.map((h) => (
+              <li key={h.app}>
+                <span className="font-semibold text-white/65">{h.app}:</span> {h.where}
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
 
