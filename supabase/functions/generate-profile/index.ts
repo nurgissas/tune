@@ -12,39 +12,34 @@ interface Context {
   project?: string;
   role?: string;
   language?: string;
+  target?: string;
+  stack?: string;
+  rules?: string;
 }
 
-interface Pref {
-  trait: string;
-  chosen: string;
-  rejected: string;
+/** One picked pole of a quiz dimension. */
+interface Pick {
+  section: string;
+  sort: number;
+  persona: string;
+  instruction: string;
 }
 
 const MAX_CHOICES = 20;
 const SHORT_MAX = 40;
 const PROJECT_MAX = 200;
+const FREE_MAX = 150;
+/** ChatGPT custom-instructions boxes cap at ~1,500 chars; leave headroom. */
+const PLAIN_LIMIT = 1400;
 
-const FALLBACK_RULES: Record<string, string> = {
-  "Short & to the point": "Keep answers short and to the point, ideally under 100 words.",
-  "Detailed & thorough": "Give detailed, thorough answers that cover the important nuances.",
-  "Casual & friendly": "Use a casual, friendly, conversational tone.",
-  "Formal & professional": "Use a formal, professional tone.",
-  "Concrete examples": "Illustrate every explanation with a concrete, real-world example.",
-  "Concepts & theory": "Focus on underlying concepts and principles rather than examples.",
-  "Bullet points": "Structure answers as bullet points whenever possible.",
-  "Flowing paragraphs": "Write in flowing prose paragraphs instead of bullet lists.",
-  "With emojis": "Sprinkle in a few relevant emojis to keep things lively.",
-  "No emojis": "Never use emojis.",
-  "Answer first": "Lead with the direct answer, then add supporting context.",
-  "Context first": "Give brief context first, then build up to the answer.",
-  "Beginner-friendly": "Explain in plain language; define any jargon you use.",
-  "Expert & technical": "Assume expert knowledge; use precise technical terminology.",
-  "Asks clarifying questions": "If my request is ambiguous, ask one clarifying question before answering.",
-  "Just answers": "Don't ask clarifying questions; make reasonable assumptions, state them briefly, and answer.",
-};
+const SECTION_ORDER = ["Response style", "Formatting", "Language", "Behavior"];
+/** Sections dropped first when a plain (chat app) profile is over the limit. */
+const DROP_ORDER = ["Behavior", "About me", "Language", "Formatting"];
+const FILE_TARGETS = /claude code|claude\.md|agents|cursor|copilot/i;
 
-/** Collapse whitespace/control chars so user text can't inject structure into prompts. */
+/** Collapse whitespace/control chars so user text can't inject structure. */
 const tidy = (s: string) => s.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+const stripEmoji = (s: string) => s.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, "").trim();
 
 function shortString(v: unknown, field: string, max = SHORT_MAX): string | undefined | Error {
   if (v === undefined || v === null || v === "") return undefined;
@@ -59,7 +54,7 @@ function validateContext(raw: unknown): Context | null | string {
   if (typeof raw !== "object" || Array.isArray(raw)) return "context must be an object";
   const r = raw as Record<string, unknown>;
 
-  let uses: string[] = [];
+  const uses: string[] = [];
   if (r.uses !== undefined) {
     if (!Array.isArray(r.uses) || r.uses.length > 10) return "context.uses must be an array of up to 10 strings";
     for (const u of r.uses) {
@@ -68,10 +63,13 @@ function validateContext(raw: unknown): Context | null | string {
       if (s && !uses.includes(s)) uses.push(s);
     }
   }
-  uses = uses.slice(0, 10);
 
   const ctx: Context = { uses, level: "" };
-  for (const [field, max] of [["level", SHORT_MAX], ["project", PROJECT_MAX], ["role", SHORT_MAX], ["language", SHORT_MAX]] as const) {
+  const fields = [
+    ["level", SHORT_MAX], ["project", PROJECT_MAX], ["role", SHORT_MAX], ["language", SHORT_MAX],
+    ["target", SHORT_MAX], ["stack", FREE_MAX], ["rules", FREE_MAX],
+  ] as const;
+  for (const [field, max] of fields) {
     const s = shortString(r[field], field, max);
     if (s instanceof Error) return s.message;
     if (s) ctx[field] = s;
@@ -107,87 +105,101 @@ function randomSlug(): string {
 function languageRule(language?: string): string | null {
   if (!language) return null;
   const l = language.toLowerCase();
-  if (l.includes("match")) return "Reply in the same language I write in.";
-  if (l.includes("korean") || language.includes("한국어")) return "Always respond in Korean (한국어), even if I write in English.";
-  if (l.includes("english")) return "Always respond in English.";
-  return `Always respond in ${language}.`;
+  if (l.includes("match")) return "Reply in the language I write in.";
+  if (l.includes("korean") || language.includes("한국어")) return "Always reply in Korean (한국어).";
+  return `Always reply in ${language}.`;
 }
 
-function aboutLines(ctx: Context | null): string[] {
+/** Deterministic About-me bullets, used when the LLM is unavailable. */
+function fallbackAbout(ctx: Context | null): string[] {
   if (!ctx) return [];
   const lines: string[] = [];
-  if (ctx.role) lines.push(`- Role: ${ctx.role}`);
-  if (ctx.level) lines.push(`- Level: ${ctx.level}`);
-  if (ctx.uses.length) lines.push(`- I mostly use AI for: ${ctx.uses.join(", ")}`);
-  if (ctx.project) lines.push(`- Currently working on: ${ctx.project}`);
+  const level = /expert/i.test(ctx.level) ? "expert" : ctx.level.toLowerCase();
+  const role = ctx.role && ctx.role !== "Other" ? ctx.role.toLowerCase() : "";
+  if (level || role) {
+    const who = [level, role || "user"].filter(Boolean).join(" ");
+    lines.push(`I'm ${/^[aeiou]/.test(who) ? "an" : "a"} ${who}.`);
+  }
+  if (ctx.project) lines.push(`I'm currently working on ${ctx.project}.`);
+  if (ctx.uses.length) lines.push(`I mostly use AI for ${ctx.uses.map((u) => u.toLowerCase()).join(", ")}.`);
+  if (ctx.stack) lines.push(`My stack and tools: ${ctx.stack}.`);
   return lines;
 }
 
-function fallback(prefs: Pref[], ctx: Context | null): { title: string; profile: string } {
-  const about = aboutLines(ctx);
-  const respond = prefs
-    .filter((p) => !/emoji|bullet|paragraph/i.test(p.chosen))
-    .map((p) => `- ${FALLBACK_RULES[p.chosen] ?? `Prefer: ${p.chosen}.`}`);
-  const lang = languageRule(ctx?.language);
-  if (lang) respond.push(`- ${lang}`);
-  if (ctx?.level && /beginner/i.test(ctx.level)) respond.push("- Explain steps one at a time and check my understanding.");
-  if (ctx?.level && /expert/i.test(ctx.level)) respond.push("- Skip the basics; go straight to the specifics.");
-  const formatting = prefs
-    .filter((p) => /emoji|bullet|paragraph/i.test(p.chosen))
-    .map((p) => `- ${FALLBACK_RULES[p.chosen] ?? `Prefer: ${p.chosen}.`}`);
-  formatting.push("- Use headings only for long answers; use code blocks for code and commands.");
-  const dont = [
-    "- Don't open with filler like \"Great question!\" or restate my question.",
-    "- Don't add disclaimers or caveats unless they matter.",
-    "- Don't invent facts; say so when you're unsure.",
-  ];
-  const sections = [
-    about.length ? `## About me\n${about.join("\n")}` : "",
-    `## How to respond\n${respond.join("\n")}`,
-    `## Formatting\n${formatting.join("\n")}`,
-    `## Don't\n${dont.join("\n")}`,
-  ].filter(Boolean);
-  return { title: "The Tuned Thinker", profile: sections.join("\n\n") };
+function fallbackTitle(picks: Pick[]): string {
+  const p = picks.find((x) => x.persona);
+  return p ? stripEmoji(p.persona) : "The Tuned Thinker";
 }
 
-const SYSTEM_PROMPT = `You write custom instructions for AI assistants (like a great CLAUDE.md or ChatGPT custom instructions).
-Respond ONLY with a JSON object: {"title": string, "profile": string}.
+const SYSTEM_PROMPT = `You help write custom instructions for an AI assistant.
+Respond ONLY with a JSON object: {"title": string, "about": string[]}.
 
-"title": a fun, flattering 2-4 word archetype name for this user, e.g. "The Busy Builder". Plain text, no emoji.
+"title": a fun 2-4 word archetype name blending the user's persona labels, e.g. "The Concise Novelist". Plain text, no emoji.
+"about": one short first-person sentence per given fact, as separate array items, e.g. "I'm an intermediate developer building a Supabase app for my café." Rephrase ONLY the given facts; never add new facts, personality traits or preferences about answer style, formatting, tone or vocabulary. If no facts are given, return []. No markdown.`;
 
-"profile": a Markdown document of 150-300 words, written TO the AI in second person, imperative and specific. Use exactly these sections, in this order:
-## About me
-(3-5 bullets: role, experience level, current project, what I use AI for. Omit unknown items; never invent details.)
-## How to respond
-(4-7 bullets: length, tone, structure/order, depth and vocabulary for my level, examples vs theory, clarifying questions, answer language.)
-## Formatting
-(3-5 bullets: bullets vs prose, headings, tables, bold, code blocks, emoji rules.)
-## Don't
-(3-5 bullets: concrete things to avoid, tailored to my preferences.)
+/** About-me must describe the user, never style (style lives only in the deterministic sections). */
+const STYLE_WORDS = /\b(answer|repl|respon|concise|short|thorough|detail|bold|bullet|prose|table|jargon|technical|plain|emoji|tone|ramble|stor(y|ies)|format|prefer|like my)/i;
 
-Rules: every bullet starts with "- " and is one concrete instruction (numbers where useful, e.g. "under 150 words"). Tailor instructions to my uses and project (e.g. coding -> code style/snippet rules; studying -> check understanding). No preamble, no closing line, no title above the sections, no "**" bold markers. Write the profile in English even if answers should be in another language.`;
-
-async function generate(prefs: Pref[], ctx: Context | null): Promise<{ title: string; profile: string }> {
-  const about = aboutLines(ctx);
-  const lang = languageRule(ctx?.language);
+async function llmTitleAndAbout(picks: Pick[], ctx: Context | null): Promise<{ title: string; about: string[] }> {
+  const facts = fallbackAbout(ctx);
   const user = [
-    about.length ? `About the user:\n${about.join("\n")}` : "About the user: (not provided)",
-    `Answer language: ${lang ?? "not specified"}`,
-    `In side-by-side tests the user preferred:\n${prefs.map((p) => `- ${p.trait}: "${p.chosen}" (over "${p.rejected}")`).join("\n")}`,
+    `Persona labels: ${picks.map((p) => stripEmoji(p.persona)).filter(Boolean).join(", ")}`,
+    `Facts about the user:\n${facts.length ? facts.map((f) => `- ${f}`).join("\n") : "(none)"}`,
   ].join("\n\n");
   const raw = await deepseek(
     [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: user }],
-    { maxTokens: 900, jsonMode: true },
+    { maxTokens: 400, jsonMode: true, temperature: 0.6 },
   );
   const match = raw.match(/\{[\s\S]*\}/);
   const parsed = JSON.parse(match ? match[0] : raw);
-  let profile = parsed?.profile;
-  if (Array.isArray(profile)) profile = profile.join("\n");
-  const title = typeof parsed?.title === "string" ? parsed.title.trim().slice(0, 60) : "";
-  if (typeof profile !== "string" || !title) throw new Error("bad LLM shape");
-  profile = profile.replace(/\*\*/g, "").trim();
-  if (profile.length < 200 || !profile.includes("## ")) throw new Error("profile too short or unstructured");
-  return { title, profile: profile.slice(0, 4000) };
+  const title = typeof parsed?.title === "string" ? stripEmoji(tidy(parsed.title)).replace(/\*/g, "").slice(0, 60) : "";
+  if (!title) throw new Error("bad LLM title");
+  const about = Array.isArray(parsed?.about)
+    ? parsed.about
+      .filter((s: unknown): s is string => typeof s === "string")
+      .flatMap((s: string) => tidy(s).split(/(?<=[.!?])\s+(?=[A-Z])/))
+      .map((s: string) => s.replace(/^[-*•]\s*/, "").replace(/\*/g, "").trim().slice(0, 200))
+      .filter((s: string) => s && !STYLE_WORDS.test(s))
+      .slice(0, Math.min(5, facts.length))
+    : [];
+  // If the LLM dropped or polluted any fact, use the deterministic lines instead.
+  return { title, about: about.length === Math.min(5, facts.length) ? about : facts };
+}
+
+type Section = { name: string; lines: string[] };
+
+function render(sections: Section[], header: string | null): string {
+  const body = sections
+    .filter((s) => s.lines.length)
+    .map((s) => `## ${s.name}\n${s.lines.map((l) => `- ${l}`).join("\n")}`)
+    .join("\n\n");
+  return header ? `${header}\n\n${body}` : body;
+}
+
+function buildProfile(picks: Pick[], about: string[], ctx: Context | null): string {
+  const bySection = new Map<string, string[]>();
+  for (const p of [...picks].sort((a, b) => a.sort - b.sort)) {
+    const name = SECTION_ORDER.includes(p.section) ? p.section : "Behavior";
+    bySection.set(name, [...(bySection.get(name) ?? []), p.instruction]);
+  }
+  const lang = languageRule(ctx?.language);
+  if (lang) bySection.set("Language", [...(bySection.get("Language") ?? []), lang]);
+
+  let sections: Section[] = [
+    { name: "About me", lines: about },
+    ...SECTION_ORDER.map((name) => ({ name, lines: bySection.get(name) ?? [] })),
+    { name: "Always", lines: ctx?.rules ? [ctx.rules] : [] },
+  ];
+
+  if (ctx?.target && FILE_TARGETS.test(ctx.target)) {
+    return render(sections, "# Instructions for AI assistant");
+  }
+  // Chat apps (ChatGPT / Claude / unsure): plain and short enough for one settings box.
+  for (const drop of DROP_ORDER) {
+    if (render(sections, null).length <= PLAIN_LIMIT) break;
+    sections = sections.filter((s) => s.name !== drop);
+  }
+  return render(sections, null).slice(0, PLAIN_LIMIT + 100);
 }
 
 Deno.serve(async (req) => {
@@ -211,36 +223,42 @@ Deno.serve(async (req) => {
 
   const { data: questions, error: qErr } = await supabase
     .from("questions")
-    .select("id, trait, trait_a, trait_b, sort")
+    .select("id, sort, section, persona_a, persona_b, instruction_a, instruction_b")
     .in("id", choices.map((c) => c.question_id));
   if (qErr) return json({ error: "Failed to load questions" }, 500);
 
   const byId = new Map(questions!.map((q) => [q.id, q]));
-  const prefs: Pref[] = [];
+  const picks: Pick[] = [];
   for (const c of choices) {
     const q = byId.get(c.question_id);
     if (!q) return json({ error: `Unknown question_id ${c.question_id}` }, 400);
-    prefs.push({
-      trait: q.trait,
-      chosen: c.pick === "a" ? q.trait_a : q.trait_b,
-      rejected: c.pick === "a" ? q.trait_b : q.trait_a,
+    const instruction = c.pick === "a" ? q.instruction_a : q.instruction_b;
+    if (!instruction) continue;
+    picks.push({
+      section: q.section ?? "Behavior",
+      sort: q.sort,
+      persona: (c.pick === "a" ? q.persona_a : q.persona_b) ?? "",
+      instruction,
     });
   }
 
-  let result: { title: string; profile: string };
+  let title: string;
+  let about: string[];
   try {
-    result = await generate(prefs, context);
+    ({ title, about } = await llmTitleAndAbout(picks, context));
   } catch (e) {
     console.error("LLM failed, using fallback:", e);
-    result = fallback(prefs, context);
+    title = fallbackTitle(picks);
+    about = fallbackAbout(context);
   }
+  const profile = buildProfile(picks, about, context);
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const slug = randomSlug();
     const { error } = await supabase
       .from("profiles")
-      .insert({ slug, title: result.title, profile: result.profile, choices, context });
-    if (!error) return json({ slug, ...result });
+      .insert({ slug, title, profile, choices, context });
+    if (!error) return json({ slug, title, profile });
     if (error.code !== "23505") {
       console.error(error);
       return json({ error: "Failed to save profile" }, 500);
